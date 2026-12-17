@@ -26,6 +26,7 @@ jobs:
         with:
           version: ${{ inputs.version || 'latest' }}
           paths: examples
+          lang: ru
           junit: reports/junit.xml
           json: reports/report.json
           locale: uk

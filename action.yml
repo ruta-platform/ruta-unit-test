@@ -35,6 +35,14 @@ inputs:
     description: "File path to write JSON report"
     required: false
     default: ""
+  lang:
+    description: "Source language of the test modules: en or ru"
+    required: false
+    default: ""
+  session-lang:
+    description: "Session language (how values are presented): en, ru, or uk"
+    required: false
+    default: ""
   locale:
     description: "Error message locale: en or uk"
     required: false
@@ -195,6 +203,8 @@ runs:
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_JUNIT: ${{ inputs.junit }}
         INPUT_JSON: ${{ inputs.json }}
+        INPUT_LANG: ${{ inputs.lang }}
+        INPUT_SESSION_LANG: ${{ inputs.session-lang }}
         INPUT_LOCALE: ${{ inputs.locale }}
         INPUT_JOBS: ${{ inputs.jobs }}
         INPUT_MAX_STEPS: ${{ inputs.max-steps }}
@@ -216,6 +226,12 @@ runs:
         fi
         if [[ -n "$INPUT_JSON" ]]; then
           ARGS+=(--json "$INPUT_JSON")
+        fi
+        if [[ -n "$INPUT_LANG" ]]; then
+          ARGS+=(--lang "$INPUT_LANG")
+        fi
+        if [[ -n "$INPUT_SESSION_LANG" ]]; then
+          ARGS+=(--session-lang "$INPUT_SESSION_LANG")
         fi
         if [[ -n "$INPUT_LOCALE" ]]; then
           ARGS+=(--locale "$INPUT_LOCALE")

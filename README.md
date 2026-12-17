@@ -51,6 +51,8 @@ steps:
 | `format` | `text` | Stdout format: `text`, `json`, or `junit` |
 | `junit` | `""` | File path to write JUnit XML report |
 | `json` | `""` | File path to write JSON report |
+| `lang` | `en` | Source language of the test modules (`en` or `ru`) |
+| `session-lang` | `""` | Session language for value formatting (`en`, `ru`, or `uk`) |
 | `locale` | `en` | Error message locale: `en` or `uk` |
 | `jobs` | `""` | Number of parallel worker threads |
 | `max-steps` | `""` | Max VM steps per test (default: `1000000`) |
