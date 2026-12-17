@@ -1,0 +1,247 @@
+name: "Ruta BSL Unit Tests"
+description: "Install and run ruta-test for 1C / Ruta BSL unit tests with JUnit XML, JSON reports, and GitHub Actions annotations"
+author: "Ruta contributors"
+
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+inputs:
+  version:
+    description: "Version of ruta-test to install (e.g. '0.1.0', 'v0.1.0', or 'latest')"
+    required: false
+    default: "latest"
+  setup-only:
+    description: "Only install ruta-test into PATH without running tests"
+    required: false
+    default: "false"
+  paths:
+    description: "Space- or newline-separated paths to BSL test files or directories"
+    required: false
+    default: "."
+  filter:
+    description: "Run only tests matching substring (Suite::Test)"
+    required: false
+    default: ""
+  format:
+    description: "Stdout output format: text, json, or junit"
+    required: false
+    default: "text"
+  junit:
+    description: "File path to write JUnit XML report"
+    required: false
+    default: ""
+  json:
+    description: "File path to write JSON report"
+    required: false
+    default: ""
+  locale:
+    description: "Error message locale: en or uk"
+    required: false
+    default: "en"
+  jobs:
+    description: "Number of parallel worker threads"
+    required: false
+    default: ""
+  max-steps:
+    description: "Max VM steps per test (default: 1000000)"
+    required: false
+    default: ""
+  max-depth:
+    description: "Max call stack depth (default: 256)"
+    required: false
+    default: ""
+  pass-with-no-tests:
+    description: "Exit 0 when no tests are discovered"
+    required: false
+    default: "false"
+  github-actions:
+    description: "Emit GitHub Actions ::error annotations on failures"
+    required: false
+    default: "true"
+  token:
+    description: "GitHub token for GitHub Releases API requests"
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: "Resolved version of ruta-test that was installed"
+    value: ${{ steps.install.outputs.version }}
+  bin-path:
+    description: "Absolute path to the installed ruta-test binary"
+    value: ${{ steps.install.outputs.bin-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install ruta-test
+      id: install
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.token }}
+        RELEASE_REPO: "ruta-platform/ruta-unit-test"
+      run: |
+        set -euo pipefail
+
+        case "${RUNNER_OS}:${RUNNER_ARCH}" in
+          Linux:X64)
+            TARGET="x86_64-unknown-linux-musl"
+            EXT="tar.gz"
+            BIN_NAME="ruta-test"
+            ;;
+          Linux:ARM64)
+            TARGET="aarch64-unknown-linux-musl"
+            EXT="tar.gz"
+            BIN_NAME="ruta-test"
+            ;;
+          macOS:ARM64)
+            TARGET="aarch64-apple-darwin"
+            EXT="tar.gz"
+            BIN_NAME="ruta-test"
+            ;;
+          macOS:X64)
+            TARGET="x86_64-apple-darwin"
+            EXT="tar.gz"
+            BIN_NAME="ruta-test"
+            ;;
+          Windows:X64)
+            TARGET="x86_64-pc-windows-msvc"
+            EXT="zip"
+            BIN_NAME="ruta-test.exe"
+            ;;
+          *)
+            echo "::error::Unsupported runner platform: ${RUNNER_OS}/${RUNNER_ARCH}"
+            exit 1
+            ;;
+        esac
+
+        CURL_AUTH=()
+        if [[ -n "$GH_TOKEN" ]]; then
+          CURL_AUTH=(-H "Authorization: Bearer ${GH_TOKEN}")
+        fi
+
+        if [[ -z "$INPUT_VERSION" || "$INPUT_VERSION" == "latest" ]]; then
+          RELEASE_JSON="$(curl -fsSL "${CURL_AUTH[@]}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${RELEASE_REPO}/releases/latest")"
+          TAG="$(printf '%s' "$RELEASE_JSON" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n1 | cut -d'"' -f4)"
+          if [[ -z "$TAG" ]]; then
+            echo "::error::Failed to resolve latest release tag from ${RELEASE_REPO}"
+            exit 1
+          fi
+        else
+          TAG="v${INPUT_VERSION#v}"
+        fi
+        VERSION="${TAG#v}"
+
+        INSTALL_DIR="${RUNNER_TOOL_CACHE}/ruta-test/${VERSION}/${TARGET}"
+        BIN_PATH="${INSTALL_DIR}/${BIN_NAME}"
+
+        if [[ ! -x "$BIN_PATH" ]]; then
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          ARCHIVE_NAME="ruta-test-${TARGET}.${EXT}"
+          BASE_URL="https://github.com/${RELEASE_REPO}/releases/download/${TAG}"
+
+          echo "Downloading ${ARCHIVE_NAME} (${TAG})..."
+          curl -fsSL "${CURL_AUTH[@]}" -o "${TMP_DIR}/${ARCHIVE_NAME}" "${BASE_URL}/${ARCHIVE_NAME}"
+          curl -fsSL "${CURL_AUTH[@]}" -o "${TMP_DIR}/SHA256SUMS.txt" "${BASE_URL}/SHA256SUMS.txt"
+
+          EXPECTED_SHA="$(awk -v file="$ARCHIVE_NAME" '$2 == file { print $1 }' "${TMP_DIR}/SHA256SUMS.txt")"
+          if [[ -z "$EXPECTED_SHA" ]]; then
+            echo "::error::Checksum entry for ${ARCHIVE_NAME} not found in SHA256SUMS.txt"
+            exit 1
+          fi
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            ACTUAL_SHA="$(sha256sum "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{ print $1 }')"
+          elif command -v shasum >/dev/null 2>&1; then
+            ACTUAL_SHA="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{ print $1 }')"
+          else
+            echo "::error::Neither sha256sum nor shasum is available to verify download integrity"
+            exit 1
+          fi
+
+          if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "::error::SHA256 mismatch for ${ARCHIVE_NAME}: expected ${EXPECTED_SHA}, got ${ACTUAL_SHA}"
+            exit 1
+          fi
+
+          mkdir -p "$INSTALL_DIR"
+          if [[ "$EXT" == "tar.gz" ]]; then
+            tar -xzf "${TMP_DIR}/${ARCHIVE_NAME}" -C "$INSTALL_DIR"
+          else
+            unzip -oq "${TMP_DIR}/${ARCHIVE_NAME}" -d "$INSTALL_DIR"
+          fi
+          chmod +x "$BIN_PATH"
+        fi
+
+        echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+        echo "bin-path=${BIN_PATH}" >> "$GITHUB_OUTPUT"
+
+        "$BIN_PATH" --version
+
+    - name: Run ruta-test
+      if: inputs.setup-only != 'true'
+      shell: bash
+      env:
+        BIN_PATH: ${{ steps.install.outputs.bin-path }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_FILTER: ${{ inputs.filter }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_JUNIT: ${{ inputs.junit }}
+        INPUT_JSON: ${{ inputs.json }}
+        INPUT_LOCALE: ${{ inputs.locale }}
+        INPUT_JOBS: ${{ inputs.jobs }}
+        INPUT_MAX_STEPS: ${{ inputs.max-steps }}
+        INPUT_MAX_DEPTH: ${{ inputs.max-depth }}
+        INPUT_PASS_WITH_NO_TESTS: ${{ inputs.pass-with-no-tests }}
+        INPUT_GITHUB_ACTIONS: ${{ inputs.github-actions }}
+      run: |
+        set -euo pipefail
+
+        ARGS=()
+        if [[ -n "$INPUT_FILTER" ]]; then
+          ARGS+=(--filter "$INPUT_FILTER")
+        fi
+        if [[ -n "$INPUT_FORMAT" ]]; then
+          ARGS+=(--format "$INPUT_FORMAT")
+        fi
+        if [[ -n "$INPUT_JUNIT" ]]; then
+          ARGS+=(--junit "$INPUT_JUNIT")
+        fi
+        if [[ -n "$INPUT_JSON" ]]; then
+          ARGS+=(--json "$INPUT_JSON")
+        fi
+        if [[ -n "$INPUT_LOCALE" ]]; then
+          ARGS+=(--locale "$INPUT_LOCALE")
+        fi
+        if [[ -n "$INPUT_JOBS" ]]; then
+          ARGS+=(--jobs "$INPUT_JOBS")
+        fi
+        if [[ -n "$INPUT_MAX_STEPS" ]]; then
+          ARGS+=(--max-steps "$INPUT_MAX_STEPS")
+        fi
+        if [[ -n "$INPUT_MAX_DEPTH" ]]; then
+          ARGS+=(--max-depth "$INPUT_MAX_DEPTH")
+        fi
+        if [[ "$INPUT_PASS_WITH_NO_TESTS" == "true" ]]; then
+          ARGS+=(--pass-with-no-tests)
+        fi
+        if [[ "$INPUT_GITHUB_ACTIONS" == "true" ]]; then
+          ARGS+=(--github-actions)
+        else
+          ARGS+=(--no-github-actions)
+        fi
+
+        set -f
+        for p in $INPUT_PATHS; do
+          ARGS+=("$p")
+        done
+        set +f
+
+        "$BIN_PATH" "${ARGS[@]}"

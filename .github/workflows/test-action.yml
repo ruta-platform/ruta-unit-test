@@ -1,0 +1,39 @@
+name: Test Action
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version of ruta-test to test (e.g. latest or 0.1.0)"
+        required: false
+        default: "latest"
+        type: string
+  pull_request:
+
+jobs:
+  smoke-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run action on examples
+        id: run
+        uses: ./
+        with:
+          version: ${{ inputs.version || 'latest' }}
+          paths: examples
+          junit: reports/junit.xml
+          json: reports/report.json
+          locale: uk
+
+      - name: Verify reports and PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f reports/junit.xml
+          test -f reports/report.json
+          ruta-test --version
