@@ -181,8 +181,12 @@ runs:
           mkdir -p "$INSTALL_DIR"
           if [[ "$EXT" == "tar.gz" ]]; then
             tar -xzf "${TMP_DIR}/${ARCHIVE_NAME}" -C "$INSTALL_DIR"
-          else
+          elif command -v unzip >/dev/null 2>&1; then
             unzip -oq "${TMP_DIR}/${ARCHIVE_NAME}" -d "$INSTALL_DIR"
+          else
+            WIN_ARCHIVE="$(cygpath -w "${TMP_DIR}/${ARCHIVE_NAME}" 2>/dev/null || printf '%s' "${TMP_DIR}/${ARCHIVE_NAME}")"
+            WIN_DEST="$(cygpath -w "$INSTALL_DIR" 2>/dev/null || printf '%s' "$INSTALL_DIR")"
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$WIN_ARCHIVE' -DestinationPath '$WIN_DEST' -Force"
           fi
           chmod +x "$BIN_PATH"
         fi
